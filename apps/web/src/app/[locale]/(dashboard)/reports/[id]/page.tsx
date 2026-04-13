@@ -1,5 +1,5 @@
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
+import { devStore, isDev } from '@/lib/dev-store'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
@@ -14,14 +14,30 @@ export default async function ReportDetailPage({
   const { locale, id } = await params
   const t = await getTranslations()
   const session = await auth()
+  const userId = session!.user!.id!
 
-  const report = await prisma.report.findFirst({
-    where: { id, task: { userId: session!.user!.id! } },
-    include: {
-      task: { select: { title: true, topic: true, reportFormat: true } },
-      deliveryLogs: true,
-    },
-  })
+  let report: {
+    id: string; title: string; status: string; createdAt: Date;
+    contentMarkdown: string; contentHtml: string | null;
+    sourcesUsed: object[]; tokenUsage: object | null;
+    generationTimeMs: number | null;
+    task: { title: string; topic: string; reportFormat: string };
+    deliveryLogs: object[]
+  } | null | undefined
+
+  if (isDev) {
+    report = devStore.reports.findFirst(id, userId)
+  } else {
+    const { prisma } = await import('@rnr/database')
+    report = await prisma.report.findFirst({
+      where: { id, task: { userId } },
+      include: {
+        task: { select: { title: true, topic: true, reportFormat: true } },
+        deliveryLogs: true,
+      },
+    })
+  }
+
   if (!report) notFound()
 
   const sources = report.sourcesUsed as Array<{ url: string; title: string; snippet: string }>

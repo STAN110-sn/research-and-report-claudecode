@@ -1,22 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
-import { updateResearchTaskSchema } from '@rnr/shared'
-import { SCHEDULE_PRESETS } from '@rnr/shared'
+import { updateResearchTaskSchema, SCHEDULE_PRESETS } from '@rnr/shared'
+import { devStore, isDev } from '@/lib/dev-store'
 import { registerTaskSchedule, removeTaskSchedule } from '@/lib/queue'
-
-async function getTaskForUser(id: string, userId: string) {
-  return prisma.researchTask.findFirst({ where: { id, userId } })
-}
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth()
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
-  const task = await getTaskForUser(id, session.user.id)
-  if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
+  if (isDev) {
+    const task = devStore.tasks.findFirst(id, session.user.id)
+    if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    return NextResponse.json({ success: true, data: task })
+  }
+
+  const { prisma } = await import('@rnr/database')
+  const task = await prisma.researchTask.findFirst({ where: { id, userId: session.user.id } })
+  if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   return NextResponse.json({ success: true, data: task })
 }
 
@@ -25,9 +27,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
-  const existing = await getTaskForUser(id, session.user.id)
-  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-
   const body = await req.json()
   const parsed = updateResearchTaskSchema.safeParse(body)
   if (!parsed.success) {
@@ -35,6 +34,22 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   const { scheduleType, cronExpression, timezone, ...rest } = parsed.data
+
+  if (isDev) {
+    const existing = devStore.tasks.findFirst(id, session.user.id)
+    if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    const task = devStore.tasks.update(id, {
+      ...rest,
+      ...(scheduleType && { scheduleType }),
+      ...(cronExpression && { cronExpression }),
+      ...(timezone && { timezone }),
+    })
+    return NextResponse.json({ success: true, data: task })
+  }
+
+  const { prisma } = await import('@rnr/database')
+  const existing = await prisma.researchTask.findFirst({ where: { id, userId: session.user.id } })
+  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   const resolvedCron =
     scheduleType === 'CUSTOM'
@@ -56,10 +71,8 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
     },
   })
 
-  // Update BullMQ scheduler
-  const effectiveCron = task.cronExpression
-  if (effectiveCron) {
-    await registerTaskSchedule(task.id, effectiveCron, task.timezone)
+  if (task.cronExpression) {
+    await registerTaskSchedule(task.id, task.cronExpression, task.timezone)
   }
 
   return NextResponse.json({ success: true, data: task })
@@ -70,7 +83,16 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (!session?.user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { id } = await params
-  const existing = await getTaskForUser(id, session.user.id)
+
+  if (isDev) {
+    const existing = devStore.tasks.findFirst(id, session.user.id)
+    if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    devStore.tasks.delete(id)
+    return NextResponse.json({ success: true })
+  }
+
+  const { prisma } = await import('@rnr/database')
+  const existing = await prisma.researchTask.findFirst({ where: { id, userId: session.user.id } })
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   await removeTaskSchedule(id)

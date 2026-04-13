@@ -6,8 +6,18 @@ import bcrypt from 'bcryptjs'
 import { prisma } from '@rnr/database'
 import { loginSchema } from '@rnr/shared'
 
+const DEV_USER = {
+  id: 'dev-user-id',
+  email: 'dev@localhost',
+  name: 'Dev User',
+  image: null,
+}
+
 export const { handlers, auth, signIn, signOut } = NextAuth({
-  adapter: PrismaAdapter(prisma),
+  // DB adapter is skipped in dev mode to avoid needing a real database
+  ...(process.env.NODE_ENV !== 'development' && {
+    adapter: PrismaAdapter(prisma),
+  }),
   session: { strategy: 'jwt' },
   pages: {
     signIn: '/login',
@@ -25,6 +35,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         password: { label: 'Password', type: 'password' },
       },
       async authorize(credentials) {
+        // Dev mode: accept any credentials → instant login
+        if (process.env.NODE_ENV === 'development') {
+          return {
+            ...DEV_USER,
+            email: (credentials?.email as string) || DEV_USER.email,
+            name: (credentials?.email as string)?.split('@')[0] || DEV_USER.name,
+          }
+        }
+
         const parsed = loginSchema.safeParse(credentials)
         if (!parsed.success) return null
 
@@ -43,7 +62,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   callbacks: {
     jwt({ token, user }) {
       if (user) {
-        token.id = user.id
+        token.id = user.id ?? DEV_USER.id
       }
       return token
     },

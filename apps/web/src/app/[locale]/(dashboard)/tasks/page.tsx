@@ -1,8 +1,8 @@
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
+import { devStore, isDev } from '@/lib/dev-store'
 import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
-import { Plus, Play, Pencil, Trash2, Clock } from 'lucide-react'
+import { Plus, Play, Pencil, Clock } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 import { ja, enUS } from 'date-fns/locale'
 
@@ -11,12 +11,24 @@ export default async function TasksPage({ params }: { params: Promise<{ locale: 
   const t = await getTranslations()
   const session = await auth()
   const dateLocale = locale === 'ja' ? ja : enUS
+  const userId = session!.user!.id!
 
-  const tasks = await prisma.researchTask.findMany({
-    where: { userId: session!.user!.id! },
-    orderBy: { createdAt: 'desc' },
-    include: { _count: { select: { reports: true } } },
-  })
+  let tasks: Array<{
+    id: string; title: string; topic: string; isActive: boolean;
+    scheduleType: string; cronExpression: string | null;
+    lastRunAt: Date | null; _count: { reports: number }
+  }>
+
+  if (isDev) {
+    tasks = devStore.tasks.findMany(userId)
+  } else {
+    const { prisma } = await import('@rnr/database')
+    tasks = await prisma.researchTask.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      include: { _count: { select: { reports: true } } },
+    })
+  }
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">

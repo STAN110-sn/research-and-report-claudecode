@@ -1,5 +1,5 @@
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
+import { devStore, isDev } from '@/lib/dev-store'
 import { notFound } from 'next/navigation'
 import { getTranslations } from 'next-intl/server'
 import TaskForm from '@/components/tasks/task-form'
@@ -13,10 +13,17 @@ export default async function EditTaskPage({
   const { locale, id } = await params
   const t = await getTranslations('tasks')
   const session = await auth()
+  const userId = session!.user!.id!
 
-  const task = await prisma.researchTask.findFirst({
-    where: { id, userId: session!.user!.id! },
-  })
+  let task: { title: string; topic: string; mandatoryUrls: string[]; additionalNotes: string | null; reportLength: string; reportFormat: string; scheduleType: string; cronExpression: string | null; timezone: string; deliveryConfig: unknown } | null | undefined
+
+  if (isDev) {
+    task = devStore.tasks.findFirst(id, userId)
+  } else {
+    const { prisma } = await import('@rnr/database')
+    task = await prisma.researchTask.findFirst({ where: { id, userId } })
+  }
+
   if (!task) notFound()
 
   const defaultValues: Partial<CreateResearchTaskInput> = {
@@ -24,9 +31,9 @@ export default async function EditTaskPage({
     topic: task.topic,
     mandatoryUrls: task.mandatoryUrls,
     additionalNotes: task.additionalNotes ?? '',
-    reportLength: task.reportLength,
-    reportFormat: task.reportFormat,
-    scheduleType: task.scheduleType,
+    reportLength: task.reportLength as CreateResearchTaskInput['reportLength'],
+    reportFormat: task.reportFormat as CreateResearchTaskInput['reportFormat'],
+    scheduleType: task.scheduleType as CreateResearchTaskInput['scheduleType'],
     cronExpression: task.cronExpression ?? '',
     timezone: task.timezone,
     deliveryConfig: task.deliveryConfig as CreateResearchTaskInput['deliveryConfig'],

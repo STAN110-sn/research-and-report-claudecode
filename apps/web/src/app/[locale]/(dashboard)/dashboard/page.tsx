@@ -1,5 +1,5 @@
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
+import { devStore, isDev } from '@/lib/dev-store'
 import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
@@ -11,18 +11,42 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
   const t = await getTranslations()
   const session = await auth()
   const dateLocale = locale === 'ja' ? ja : enUS
+  const userId = session!.user!.id!
 
-  const [taskCount, reportCount, activeTasks, recentReports] = await Promise.all([
-    prisma.researchTask.count({ where: { userId: session!.user!.id! } }),
-    prisma.report.count({ where: { task: { userId: session!.user!.id! } } }),
-    prisma.researchTask.count({ where: { userId: session!.user!.id!, isActive: true } }),
-    prisma.report.findMany({
-      where: { task: { userId: session!.user!.id! } },
-      orderBy: { createdAt: 'desc' },
-      take: 5,
-      include: { task: { select: { title: true } } },
-    }),
-  ])
+  let taskCount: number
+  let reportCount: number
+  let activeTasks: number
+  let recentReports: Array<{ id: string; title: string; status: string; createdAt: Date; task: { title: string } }>
+
+  if (isDev) {
+    taskCount = devStore.tasks.count(userId)
+    reportCount = devStore.reports.count(userId)
+    activeTasks = devStore.tasks.findMany(userId).filter((t) => t.isActive).length
+    recentReports = devStore.reports.findMany(userId).slice(0, 5).map((r) => ({
+      id: r.id,
+      title: r.title,
+      status: r.status,
+      createdAt: r.createdAt,
+      task: { title: r.task.title },
+    }))
+  } else {
+    const { prisma } = await import('@rnr/database')
+    const results = await Promise.all([
+      prisma.researchTask.count({ where: { userId } }),
+      prisma.report.count({ where: { task: { userId } } }),
+      prisma.researchTask.count({ where: { userId, isActive: true } }),
+      prisma.report.findMany({
+        where: { task: { userId } },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        include: { task: { select: { title: true } } },
+      }),
+    ])
+    taskCount = results[0]
+    reportCount = results[1]
+    activeTasks = results[2]
+    recentReports = results[3]
+  }
 
   const stats = [
     { label: t('dashboard.totalTasks'), value: taskCount, icon: ListTodo, color: 'text-blue-600', bg: 'bg-blue-50' },

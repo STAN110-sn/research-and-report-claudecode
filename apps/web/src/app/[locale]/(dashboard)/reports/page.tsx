@@ -1,5 +1,5 @@
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
+import { devStore, isDev } from '@/lib/dev-store'
 import { getTranslations } from 'next-intl/server'
 import Link from 'next/link'
 import { formatDistanceToNow } from 'date-fns'
@@ -11,13 +11,24 @@ export default async function ReportsPage({ params }: { params: Promise<{ locale
   const t = await getTranslations()
   const session = await auth()
   const dateLocale = locale === 'ja' ? ja : enUS
+  const userId = session!.user!.id!
 
-  const reports = await prisma.report.findMany({
-    where: { task: { userId: session!.user!.id! } },
-    orderBy: { createdAt: 'desc' },
-    take: 50,
-    include: { task: { select: { title: true } }, deliveryLogs: true },
-  })
+  let reports: Array<{
+    id: string; title: string; status: string; createdAt: Date;
+    task: { title: string }; deliveryLogs: object[]
+  }>
+
+  if (isDev) {
+    reports = devStore.reports.findMany(userId).slice(0, 50)
+  } else {
+    const { prisma } = await import('@rnr/database')
+    reports = await prisma.report.findMany({
+      where: { task: { userId } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+      include: { task: { select: { title: true } }, deliveryLogs: true },
+    })
+  }
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">

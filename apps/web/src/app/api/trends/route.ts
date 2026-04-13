@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/lib/auth'
-import { prisma } from '@rnr/database'
-import Anthropic from '@anthropic-ai/sdk'
-import { AI_MODELS } from '@rnr/shared'
-import { buildTrendSummaryPrompt } from '@rnr/research-engine/src/prompts/trend-analysis.js'
+import { devStore, isDev } from '@/lib/dev-store'
 
 export async function GET(req: NextRequest) {
   const session = await auth()
@@ -13,7 +10,16 @@ export async function GET(req: NextRequest) {
   const taskId = searchParams.get('taskId')
   if (!taskId) return NextResponse.json({ error: 'taskId is required' }, { status: 400 })
 
-  // Verify ownership
+  if (isDev) {
+    const task = devStore.tasks.findFirst(taskId, session.user.id)
+    if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    return NextResponse.json({
+      success: true,
+      data: { snapshots: [], summary: null, hasEnoughData: false },
+    })
+  }
+
+  const { prisma } = await import('@rnr/database')
   const task = await prisma.researchTask.findFirst({
     where: { id: taskId, userId: session.user.id },
   })
@@ -22,7 +28,7 @@ export async function GET(req: NextRequest) {
   const snapshots = await prisma.trendSnapshot.findMany({
     where: { taskId },
     orderBy: { periodStart: 'asc' },
-    take: 12, // last 12 data points
+    take: 12,
   })
 
   if (snapshots.length < 2) {
@@ -32,7 +38,10 @@ export async function GET(req: NextRequest) {
     })
   }
 
-  // Generate AI trend summary
+  const Anthropic = (await import('@anthropic-ai/sdk')).default
+  const { AI_MODELS } = await import('@rnr/shared')
+  const { buildTrendSummaryPrompt } = await import('@rnr/research-engine/src/prompts/trend-analysis.js')
+
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
   const prompt = buildTrendSummaryPrompt(
     task.topic,
