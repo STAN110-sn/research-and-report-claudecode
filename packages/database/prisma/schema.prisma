@@ -1,0 +1,223 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// Auth.js v5 required models
+// ============================================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  passwordHash  String?   // null for OAuth-only users
+
+  // Integration tokens (encrypted at app layer)
+  slackToken        String?
+  googleDriveToken  String? @db.Text // JSON: { access_token, refresh_token, expiry_date }
+
+  // Notification email (can differ from login email)
+  notificationEmail String?
+
+  accounts      Account[]
+  sessions      Session[]
+  researchTasks ResearchTask[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================
+// Application models
+// ============================================================
+
+model ResearchTask {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Research config
+  title         String
+  topic         String  @db.Text
+  mandatoryUrls String[] // URLs that must always be included
+  additionalNotes String? @db.Text
+
+  // Report config
+  reportLength ReportLength @default(MEDIUM)
+  reportFormat ReportFormat @default(MARKDOWN)
+
+  // Schedule config
+  scheduleType   ScheduleType
+  cronExpression String? // For CUSTOM type (e.g. "0 9 * * 1")
+  timezone       String   @default("Asia/Tokyo")
+
+  // Delivery config (JSONB) - flexible per channel
+  // { email: boolean, emailRecipients: string[], slack: { enabled: boolean, channel: string }, drive: { enabled: boolean, folderId: string } }
+  deliveryConfig Json @default("{}")
+
+  isActive  Boolean   @default(true)
+  lastRunAt DateTime?
+  nextRunAt DateTime?
+
+  reports        Report[]
+  trendSnapshots TrendSnapshot[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([isActive, nextRunAt])
+}
+
+model Report {
+  id     String       @id @default(cuid())
+  taskId String
+  task   ResearchTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  title           String
+  contentMarkdown String  @db.Text
+  contentHtml     String? @db.Text
+  pdfStorageKey   String? // Object storage key if PDF generated
+
+  // Research metadata
+  sourcesUsed   Json     // [{ url: string, title: string, snippet: string }]
+  searchQueries String[] // Tavily queries used
+
+  // Usage stats
+  tokenUsage       Json? // { inputTokens: number, outputTokens: number }
+  generationTimeMs Int?
+
+  status       ReportStatus @default(GENERATING)
+  errorMessage String?      @db.Text
+
+  deliveryLogs  DeliveryLog[]
+  trendSnapshot TrendSnapshot?
+
+  createdAt DateTime @default(now())
+
+  @@index([taskId, createdAt(sort: Desc)])
+  @@index([status])
+}
+
+model DeliveryLog {
+  id       String @id @default(cuid())
+  reportId String
+  report   Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  channel     DeliveryChannel
+  status      DeliveryStatus  @default(PENDING)
+  metadata    Json? // { messageId, fileId, recipient, etc. }
+  errorMessage String? @db.Text
+  deliveredAt  DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([reportId])
+}
+
+model TrendSnapshot {
+  id       String       @id @default(cuid())
+  taskId   String
+  task     ResearchTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  reportId String?      @unique
+  report   Report?      @relation(fields: [reportId], references: [id])
+
+  // Extracted structured data for trend analysis
+  keyTopics   String[] // Main topics/entities extracted
+  sentiment   Json? // { overall: number, breakdown: { topic: string, score: number }[] }
+  keyFindings Json // [{ finding: string, confidence: number }]
+  dataPoints  Json // Flexible KV data for charting (e.g. { mentionCount: { "AI": 5, "LLM": 3 } })
+
+  periodStart DateTime
+  periodEnd   DateTime
+
+  createdAt DateTime @default(now())
+
+  @@index([taskId, periodStart])
+}
+
+// ============================================================
+// Enums
+// ============================================================
+
+enum ReportLength {
+  SHORT  // ~500 words
+  MEDIUM // ~1500 words
+  LONG   // ~3000+ words
+}
+
+enum ReportFormat {
+  MARKDOWN
+  HTML
+  PDF
+}
+
+enum ScheduleType {
+  DAILY
+  WEEKLY
+  CUSTOM
+}
+
+enum ReportStatus {
+  GENERATING
+  COMPLETED
+  FAILED
+}
+
+enum DeliveryChannel {
+  EMAIL
+  SLACK
+  GOOGLE_DRIVE
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
