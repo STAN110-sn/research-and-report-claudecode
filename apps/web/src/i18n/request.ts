@@ -1,9 +1,10 @@
 import { getRequestConfig } from 'next-intl/server'
 import { cookies } from 'next/headers'
+import { locales, defaultLocale } from './config'
+import type { Locale } from './config'
 
-export const locales = ['ja', 'en'] as const
-export type Locale = (typeof locales)[number]
-export const defaultLocale: Locale = 'ja'
+export { locales, defaultLocale } from './config'
+export type { Locale } from './config'
 
 export default getRequestConfig(async () => {
   const cookieStore = await cookies()

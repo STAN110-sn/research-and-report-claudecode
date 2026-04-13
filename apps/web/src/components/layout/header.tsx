@@ -2,8 +2,8 @@
 
 import { useTranslations } from 'next-intl'
 import { usePathname, useRouter } from 'next/navigation'
-import { locales } from '@/i18n/request'
-import type { Locale } from '@/i18n/request'
+import { locales } from '@/i18n/config'
+import type { Locale } from '@/i18n/config'
 
 interface HeaderProps {
   locale: string
